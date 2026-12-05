@@ -38,4 +38,6 @@ Official SHA-256 Hash: `23dd4c6547f6a9a10d15afaed20fe237491b5cb76c4da58266574df0
 Get-FileHash .\NDT.ps1 -Algorithm SHA256
 ```
 
-This 2.0 file has not been submitted to VirusTotal. The hash above is the local file hash.
+VirusTotal finished the file report with 0 malicious and 0 suspicious. 62 engines returned undetected, and 11 did not support this file type.
+
+https://www.virustotal.com/gui/file/23dd4c6547f6a9a10d15afaed20fe237491b5cb76c4da58266574df085b0b220
