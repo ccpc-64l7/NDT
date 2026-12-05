@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
    Network Diagnostics Toolkit
@@ -13,9 +13,17 @@
       • Full Diagnostic Bundle Export (Plaintext TXT)
       • Ookla Speedtest CLI Integration
 
+.PARAMETER ProxyCheck
+    Run the proxy verifier once and exit. Exit 0 means the probe page came
+    back as expected. Exit 1 means it did not.
+
 .NOTES
     Compat  : PowerShell 5.1+ | Windows 10 / Windows 11
+    Version : 2.0
 #>
+param(
+    [switch]$ProxyCheck
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'SilentlyContinue'
@@ -39,7 +47,7 @@ function Write-Header {
   ╔══════════════════════════════════════════════════════╗
   ║            NDT Network Diagnostics Toolkit ·         ║
   ╚══════════════════════════════════════════════════════╝
-                     · BETA 000.185 ·
+                     · VERSION 2.0 ·
 "@
     Write-Host $banner -ForegroundColor Cyan
 }
@@ -230,33 +238,155 @@ function Send-WOL {
     } catch { Write-Err "Invalid MAC format." }
 }
 
+function ConvertTo-ProxyUrl {
+    param([string]$Raw)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return $null }
+    $entry = $Raw.Trim()
+    if ($entry -match '(?i)(?:^|;)\s*https?=([^;]+)') { $entry = $Matches[1].Trim() }
+    elseif ($entry -match ';') { $entry = ($entry -split ';')[0].Trim() }
+    if ($entry -notmatch '^[a-z][a-z0-9+.-]*://') { $entry = "http://$entry" }
+    try { $uri = [Uri]$entry } catch { return $null }
+    if (-not $uri.Host) { return $null }
+    $builder = New-Object System.UriBuilder $uri
+    $builder.UserName = ''
+    $builder.Password = ''
+    return $builder.Uri.GetComponents([UriComponents]::SchemeAndServer, [UriFormat]::SafeUnescaped).TrimEnd('/')
+}
+
+function Get-ProxyDisplay {
+    param([string]$ProxyUrl)
+    if (-not $ProxyUrl) { return 'direct' }
+    try {
+        $uri = [Uri]$ProxyUrl
+        if ($uri.IsDefaultPort) { return $uri.Host }
+        return "$($uri.Host):$($uri.Port)"
+    } catch {
+        return 'configured proxy'
+    }
+}
+
+function Invoke-ProxyProbe {
+    param([string]$ProxyUrl)
+    $target = 'https://example.com/'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $status = 0
+    $body = ''
+    $detail = $null
+    try {
+        $request = @{
+            Uri                = $target
+            UseBasicParsing    = $true
+            TimeoutSec         = 20
+            MaximumRedirection = 3
+            ErrorAction        = 'Stop'
+        }
+        if ($ProxyUrl) { $request.Proxy = $ProxyUrl }
+        $response = Invoke-WebRequest @request
+        $status = [int]$response.StatusCode
+        $body = [string]$response.Content
+    } catch {
+        $detail = $_.Exception.Message
+        $webResponse = $_.Exception.Response
+        if ($webResponse -and $webResponse.StatusCode) {
+            $status = [int]$webResponse.StatusCode
+        }
+    }
+    $watch.Stop()
+    $snippet = (($body -replace '\s+', ' ').Trim())
+    if ($snippet.Length -gt 80) { $snippet = $snippet.Substring(0, 80) }
+    $expected = ($status -eq 200 -and $body -match 'Example Domain')
+    [pscustomobject]@{
+        Target       = $target
+        Status       = $status
+        Milliseconds = [int]$watch.ElapsedMilliseconds
+        Expected     = [bool]$expected
+        Snippet      = $snippet
+        Detail       = $detail
+    }
+}
+
 function Get-SystemProxyStatus {
     Write-Section "System Proxy Verifier"
-    
+
     Write-Info "Checking Windows HTTP Proxy (WinHTTP)..."
     $winhttp = netsh winhttp show proxy | Out-String
+    $winProxy = $null
     if ($winhttp -match "Direct access") {
         Write-Ok "WinHTTP: Direct access (No System Proxy)"
     } else {
         Write-Warn "WinHTTP Proxy Detected:"
         Write-Host ($winhttp.Trim() -replace '(?m)^', '    ') -ForegroundColor Yellow
+        if ($winhttp -match 'Proxy Server\(s\)\s*:\s*(.+)') { $winProxy = $Matches[1].Trim() }
     }
 
     Write-Info "Checking User Registry (Internet Settings)..."
     $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    $proxyEnable = $null
+    $proxyServer = $null
+    $autoConfig = $null
     try {
-        $proxyEnable = (Get-ItemProperty -Path $regPath -Name ProxyEnable -ErrorAction SilentlyContinue).ProxyEnable
-        $proxyServer = (Get-ItemProperty -Path $regPath -Name ProxyServer -ErrorAction SilentlyContinue).ProxyServer
-
-        if ($proxyEnable -eq 1) {
-            Write-Warn "Registry Proxy is ENABLED!"
-            Write-KV "Proxy Server" $proxyServer "Red"
-        } else {
-            Write-Ok "Registry Proxy: Disabled"
-        }
+        $settings = Get-ItemProperty -Path $regPath -ErrorAction Stop
+        $enableProp = $settings.PSObject.Properties['ProxyEnable']
+        $serverProp = $settings.PSObject.Properties['ProxyServer']
+        $autoProp = $settings.PSObject.Properties['AutoConfigURL']
+        if ($enableProp) { $proxyEnable = $enableProp.Value }
+        if ($serverProp) { $proxyServer = [string]$serverProp.Value }
+        if ($autoProp) { $autoConfig = [string]$autoProp.Value }
     } catch {
         Write-Info "Could not read proxy registry keys."
     }
+
+    if ($proxyEnable -eq 1 -and $proxyServer) {
+        Write-Warn "Registry Proxy is ENABLED"
+        Write-KV "Proxy Server" (Get-ProxyDisplay (ConvertTo-ProxyUrl $proxyServer)) "Yellow"
+    } else {
+        Write-Ok "Registry Proxy: Disabled"
+    }
+    if ($autoConfig) {
+        Write-Warn "A proxy auto-config script is set. This probe uses the explicit server, not the script."
+    }
+
+    $envProxy = $env:HTTPS_PROXY
+    if (-not $envProxy) { $envProxy = $env:HTTP_PROXY }
+    if ($envProxy) {
+        Write-KV "Environment proxy" (Get-ProxyDisplay (ConvertTo-ProxyUrl $envProxy)) "Yellow"
+    }
+
+    $selected = $null
+    $source = 'direct'
+    if ($proxyEnable -eq 1 -and $proxyServer) {
+        $selected = ConvertTo-ProxyUrl $proxyServer
+        $source = 'registry'
+    } elseif ($envProxy) {
+        $selected = ConvertTo-ProxyUrl $envProxy
+        $source = 'environment'
+    } elseif ($winProxy) {
+        $selected = ConvertTo-ProxyUrl $winProxy
+        $source = 'winhttp'
+    }
+
+    if (($source -ne 'direct') -and -not $selected) {
+        Write-Err "A proxy is configured, but its address could not be read."
+        return $false
+    }
+
+    Write-Info "Probing https://example.com/ through $source ($(Get-ProxyDisplay $selected))..."
+    $probe = Invoke-ProxyProbe -ProxyUrl $selected
+    $statusText = if ($probe.Status) { [string]$probe.Status } else { 'none' }
+    $statusColor = if ($probe.Status -eq 200) { 'Green' } else { 'Yellow' }
+    Write-KV "HTTP status" $statusText $statusColor
+    Write-KV "Elapsed" "$($probe.Milliseconds) ms"
+    if ($probe.Snippet) { Write-KV "Response" $probe.Snippet "Gray" }
+    if ($probe.Status -eq 407) {
+        Write-Warn "The proxy asked for authentication. NDT does not send stored credentials."
+    }
+    if ($probe.Expected) {
+        Write-Ok "Response is the expected Example Domain page."
+        return $true
+    }
+    Write-Err "Response was not the expected Example Domain page."
+    if ($probe.Detail) { Write-Info $probe.Detail }
+    return $false
 }
 
 # ─── Python environment helpers ─────────────────────────────────────────────
@@ -488,13 +618,19 @@ function Show-Menu {
     Write-Host "  │  8  Wake-on-LAN (WOL) Broadcaster                      │" -ForegroundColor DarkYellow
     Write-Host "  │  9  Network Stack Repair (Reset & Flush)               │" -ForegroundColor Red
     Write-Host "  │ 10  DNS OSINT Recon Profile                            │" -ForegroundColor DarkYellow
-    Write-Host "  │ 11  System Proxy Verifier                              │" -ForegroundColor DarkYellow
+    Write-Host "  │ 11  Proxy Verifier                                     │" -ForegroundColor DarkYellow
     Write-Host "  ├────────────────────────────────────────────────────────┤" -ForegroundColor DarkCyan
     Write-Host "  │  0  Generate Full Diagnostic Bundle (.TXT Log)         │" -ForegroundColor Cyan
     Write-Host "  │  Q  Quit NDT                                           │" -ForegroundColor DarkGray
     Write-Host "  └────────────────────────────────────────────────────────┘" -ForegroundColor DarkCyan
     Write-Host ""
     Write-Host "  ›  " -NoNewline -ForegroundColor Cyan
+}
+
+if ($ProxyCheck) {
+    $passed = Get-SystemProxyStatus
+    if ($passed) { exit 0 }
+    exit 1
 }
 
 do {

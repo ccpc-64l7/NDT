@@ -3,7 +3,7 @@ import hashlib
 import re
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / 'NetInfo.ps1'
+SCRIPT = Path(__file__).resolve().parent.parent / 'NDT.ps1'
 README = Path(__file__).resolve().parent.parent / 'README.md'
 
 
