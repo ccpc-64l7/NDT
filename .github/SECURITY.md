@@ -1,28 +1,26 @@
-# Security Policy & Responsible Disclosure
+# Security
 
-First off, thank you! This is an open-source project, and we absolutely welcome anyone and everyone to help out. Because the Network Diagnostics Toolkit (NDT) interacts with deep system architecture and network routing, security is our highest priority. 
+NDT is a local diagnostic menu. It can reset the network stack and write a text log of the machine. Report a vulnerability in private.
 
-We are incredibly grateful to community members and security researchers who help keep this project safe, reliable, and ethically sound.
+## Supported versions
 
-## Supported Versions
+| Version | Supported |
+| --- | --- |
+| 2.0 | Yes |
+| 000.172 beta and older | No |
 
-Currently, NDT is in active Beta development. We only provide security patches for the most recent releases. If you are auditing or testing the project, please ensure you are on the latest build:
+Security fixes go to the `NDT` branch and to a new release when the script itself changes. PowerShell 5.1 and PowerShell 7 on Windows 10 and Windows 11 are the hosts we test.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| Beta 000.17x | :white_check_mark: |
-| < Beta 000.170 | :x:                |
+## Reporting
 
-*Note: Security guarantees apply only when running NDT on supported environments (PowerShell 7+ and actively maintained Python 3.x releases).*
+Do not open a public GitHub issue for a vulnerability.
 
-## Responsible Disclosure Policy
+Email NDTsoftware@ccpcrepair.com with:
 
-Because NDT possesses administrative capabilities and handles diagnostic telemetry, **please do not report critical security vulnerabilities via public GitHub issues.** We require time to triage and patch vulnerabilities before they can be weaponized against users' networks or legacy systems.
+* The NDT version and the SHA-256 of `NDT.ps1`, if you have them.
+* What goes wrong, and the smallest steps that show it.
+* Logs with addresses, names, and credentials removed.
 
-If you discover a security flaw, privilege escalation bug, or data privacy leak, please follow our responsible disclosure process:
+We will answer and coordinate a fix. After the fix is in a release, we will credit you in the release notes if you want credit.
 
-1. **Private Contact:** Email a summary of the vulnerability directly to **NDTsoftware@ccpcrepair.com**.
-2. **Sanitize Your Proof:** Include details on how to reproduce the bug and the environment variables. If you are attaching logs or Proof-of-Concept (PoC) code, **you must ensure all PII, external IP addresses, and sensitive network data are sanitized.**
-3. **Triage & Remediation:** We will acknowledge your report promptly. If you have a patch in mind, let us know in the email, and we can coordinate a private repository fix.
-
-In alignment with our professional ethics and Google Open Source standards, once the vulnerability is safely patched and deployed, we will gladly give you full credit for the discovery in our official release notes and security advisories!
+The current 2.0 file report is linked from `README.md`. A VirusTotal result is not a promise that the script is safe.
